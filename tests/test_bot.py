@@ -43,11 +43,24 @@ def test_commands(monkeypatch):
         assert db.subscribe.await_count == 2
         db.subscribe.assert_awaited_with(1, 2, False)
         radar.project.assert_awaited_once_with({"full_name": "example/demo1"})
+        first = ctx.bot.send_message.await_args_list[0].kwargs
+        assert rows[0]["full_name"] in first["text"]
+        assert (
+            first["reply_markup"].inline_keyboard[2][0].callback_data
+            == f"page:{now().date()}:{len(rows)}"
+        )
         u.callback_query = AsyncMock()
-        u.callback_query.data = f"detail:{now().date()}:1"
+        u.callback_query.data = f"page:{now().date()}:{len(rows)}"
         await handle(u, ctx)
-        assert db.report.await_count == 2
-        assert ctx.bot.send_message.await_count == 8
+        assert (
+            rows[-1]["full_name"]
+            in u.callback_query.edit_message_text.await_args.args[0]
+        )
+        u.callback_query.data = f"detail:{now().date()}:{len(rows)}"
+        await handle(u, ctx)
+        assert db.report.await_count == 3
+        assert ctx.bot.send_message.await_count == 3
+        assert rows[-1]["full_name"] in ctx.bot.send_message.await_args.kwargs["text"]
 
     asyncio.run(run())
 

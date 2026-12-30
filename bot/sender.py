@@ -9,8 +9,7 @@ from telegram.error import (
     TelegramError,
 )
 
-from bot.keyboards import keyboard
-from services.formatter import card, overview
+from bot.keyboards import project_page
 
 
 async def send(bot, chat: int, text: str, markup=None) -> str:
@@ -43,16 +42,15 @@ async def send(bot, chat: int, text: str, markup=None) -> str:
 
 
 async def digest(bot, chat: int, day, rows: list, store=None, uid=None) -> None:
-    """手动阅读不改自动投递历史。槽 0 是总览，其他槽对应快照排名。"""
-    for i, row in enumerate([None, *rows]):
-        if store and not await store.claim(uid, day, i):
-            continue
-        text = card(row, i) if row else overview(day, rows)
-        state = await send(bot, chat, text, keyboard(row, day, i) if row else None)
-        if store:
-            await store.finish(uid, day, i, row["id"] if row else None, state)
-        if state != "sent":
-            logging.warning("投递失败 %s", state)
-            break
-        if i < len(rows):
-            await asyncio.sleep(1.1)
+    """整份日报共用槽 0，兼容旧版已投递的总览。"""
+    if not rows:
+        return
+    saved = await store.favorite(chat, rows[0]["id"]) if store else False
+    text, markup = project_page(day, rows, 1, saved)
+    if uid is not None and not await store.claim(uid, day, 0):
+        return
+    state = await send(bot, chat, text, markup)
+    if uid is not None:
+        await store.finish(uid, day, 0, [row["id"] for row in rows], state)
+    if state != "sent":
+        logging.warning("投递失败 %s", state)

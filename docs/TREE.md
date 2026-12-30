@@ -29,7 +29,8 @@ DevRadar/
 │   │   ├── env.py
 │   │   ├── script.py.mako
 │   │   └── versions/
-│   │       └── 0001_initial.py
+│   │       ├── 0001_initial.py
+│   │       └── 0002_favorites.py
 │   ├── models.py
 │   └── repository.py
 ├── demo.py

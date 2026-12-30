@@ -35,13 +35,15 @@ erDiagram
  USERS ||--o{ PUSH_HISTORY : reads
  REPOSITORIES ||--o{ PUSH_HISTORY : appears
  REPOSITORIES ||--o{ ANALYSIS_CACHE : has
+ REPOSITORIES ||--o{ FAVORITES : saved
+ DAILY_REPORTS ||--o{ FAVORITES : contains
  DAILY_REPORTS ||--o{ DELIVERIES : schedules
  DAILY_REPORTS ||--o{ PUSH_HISTORY : records
 ~~~
 
 ## 字段与索引
 
-六张业务表使用 SQLite INTEGER 主键 id，自动分配行号。alembic_version 记录迁移版本。时间戳由应用写入无时区 UTC DATETIME，report_date 为业务时区 DATE。完整类型、可空约束和外键见 [schema.sql](../schema.sql)。
+七张业务表使用 SQLite INTEGER 主键 id，自动分配行号。alembic_version 记录迁移版本。时间戳由应用写入无时区 UTC DATETIME，report_date 为业务时区 DATE。完整类型、可空约束和外键见 [schema.sql](../schema.sql)。
 
 | 表 | 字段含义 | 约束和访问方式 |
 |---|---|---|
@@ -49,7 +51,8 @@ erDiagram
 | repositories | full_name 为小写仓库名，url 为官方地址，description、language、stars、forks 允许缺失，updated_at 为记录更新时间 | full_name 唯一，避免大小写重复 |
 | analysis_cache | repository_id 指向仓库，analysis_json 保存已校验分析，model 为模型名，created_at、expires_at 控制有效期 | (repository_id,model) 唯一，expires_at 索引加速清理 |
 | daily_reports | report_date 为本地日期，report_json 含排名、元数据及分析快照，created_at 为生成时间 | 日期唯一，支持快速按日查询 |
-| deliveries | user_id、report_date 为外键，slot 为消息序号，0 是总览，status 为 sending、sent、failed、blocked、limited 或 invalid，updated_at 为最后变更时间 | (user_id,report_date,slot) 唯一，防止重复自动领取 |
+| favorites | telegram_id 标识收藏人，repository_id、report_date 和 slot 定位原卡片 | 每人每仓库唯一，按用户和 id 倒序分页 |
+| deliveries | user_id、report_date 为外键，slot 为消息序号，0 代表可翻页日报（旧版总览），status 为 sending、sent、failed、blocked、limited 或 invalid，updated_at 为最后变更时间 | (user_id,report_date,slot) 唯一，防止重复自动领取 |
 | push_history | user_id、repository_id、report_date 为外键，push_status 为 sent，pushed_at 为成功时间 | (user_id,report_date,repository_id) 唯一，(report_date,repository_id) 复合索引支持历史筛选 |
 
 报表 JSON 保留生成时的内容，即使仓库记录更新也不改旧日报。日常排障可按 report_date 和 status 分组计数，重点核查长时间处于 sending 的记录。

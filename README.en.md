@@ -75,7 +75,9 @@ Open a private chat with your bot and send `/start`. To try an individual analys
 | `/stop` | Pause your subscription. |
 | `/daily` | Read today’s saved digest, if ready. This does not trigger a new AI request. |
 | `/analyze owner/repo` | Analyze a public GitHub repository. A bare `owner/repo` also works. |
-| `/help` | Show the command guide. |
+| `/history` | Browse past digests by date. |
+| `/favorites` | Open your saved projects. Use the star button on a card to save or remove it. |
+| `/help` | Show the quick menu and command guide. |
 | **详细分析** (Full analysis) | Open the saved report for the selected project without another model call. |
 
 ## How the digest works
@@ -84,7 +86,7 @@ By default, DevRadar prepares the digest at **07:30** and sends it at **08:00** 
 
 1. Merge both Trending lists by repository name. Skip archived repositories and projects successfully delivered in the previous seven days.
 2. Select up to 15 candidates for analysis. Python computes the final score from innovation (25%), learning value (25%), practical value (20%), star growth (20%), and maintenance activity (10%). The weights live in [config.py](config.py).
-3. Send an overview and up to five project cards. Fewer cards may be available after filtering or API limits.
+3. Send one message with page controls for up to 10 projects (`DAILY_PROJECT_LIMIT=10`). Fewer cards may be available after filtering or API limits.
 4. Retry missing analyses in the background. Repairs preserve the project order so earlier detail buttons still work. Read the updated cards with `/daily`. Repairs do not resend the digest.
 
 Check technical claims against the original repository before relying on them.

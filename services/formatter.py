@@ -10,7 +10,7 @@ def show(v) -> str:
 
 
 def overview(day, rows: list) -> str:
-    return f"📡 <b>DevRadar | GitHub 每日精选</b>\n📅 {day} · 今日精选 {len(rows)} 个开源项目"
+    return f"📡 <b>DevRadar | GitHub 每日精选</b>\n📅 {day} · 精选 {len(rows)} 个开源项目"
 
 
 def compact(n: int | None) -> str:

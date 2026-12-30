@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import sys
 
 import httpx
@@ -7,7 +8,7 @@ from telegram.ext import Application
 
 from ai.analyzer import Analyzer
 from bot.handlers import install
-from config import env, now
+from config import LIMIT, env, now
 from database.backup import backup
 from database.connection import connect, database_path, engine, initialize
 from database.repository import Store
@@ -53,6 +54,7 @@ def run() -> None:
     async def startup(app):
         await asyncio.to_thread(initialize)
         await connect(db)
+        logging.getLogger(__name__).info("分页日报已就绪，每日上限 %d，收藏与历史已启用", LIMIT)
 
     async def shutdown(app):
         await http.aclose()

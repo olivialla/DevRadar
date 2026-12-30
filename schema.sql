@@ -6,7 +6,16 @@ CREATE TABLE alembic_version (
 	version_num VARCHAR(32) NOT NULL, 
 	CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
 );
-INSERT INTO "alembic_version" VALUES('0001');
+INSERT INTO "alembic_version" VALUES('0002');
+CREATE TABLE favorites (
+    id INTEGER PRIMARY KEY NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    repository_id INTEGER NOT NULL REFERENCES repositories(id),
+    report_date DATE NOT NULL REFERENCES daily_reports(report_date),
+    slot INTEGER NOT NULL,
+    CONSTRAINT uq_favorite UNIQUE (telegram_id, repository_id)
+);
+CREATE INDEX ix_favorite_list ON favorites (telegram_id, id);
 CREATE TABLE analysis_cache (
 	repository_id INTEGER NOT NULL, 
 	analysis_json JSON NOT NULL, 

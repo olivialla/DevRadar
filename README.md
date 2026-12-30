@@ -44,9 +44,11 @@ Linux 用 `python3.12 -m venv .venv` 和 `source .venv/bin/activate`。无法激
 | /start、/stop | 开启、暂停每日订阅 |
 | /daily | 查看当天已生成的快照，没有快照时提示等待 |
 | /analyze owner/repo | 查询公开仓库，也可直接发 owner/repo 或 https://github.com/owner/repo |
-| /help | 使用说明 |
+| /history | 按日期浏览历史日报 |
+| /favorites | 查看个人收藏，打开卡片可取消收藏 |
+| /help | 打开快捷菜单和使用说明 |
 | 详细分析 | 读取当日报告中的完整项目分析，不再调用模型 |
 
-默认上海时间 07:30 准备，08:00 推送总览和最多五张卡片。项目可能因七天去重、归档或接口限制而减少。模型结论请对照原仓库核实。
+默认上海时间 07:30 准备，08:00 推送一条可翻页的日报，最多展示 10 个项目（`DAILY_PROJECT_LIMIT=10`）。项目可能因七天去重、归档或接口限制而减少。模型结论请对照原仓库核实。
 
 [Horizon 复用说明](docs/HORIZON.md) · [MIT](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [路线图](docs/ROADMAP.md) · [文件清单](docs/TREE.md)

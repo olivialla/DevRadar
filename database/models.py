@@ -60,6 +60,20 @@ class Report(Base):
     created_at: Mapped[datetime] = col(default=utc)
 
 
+class Favorite(Base):
+    """收藏指向已有日报，允许未订阅的用户收藏。"""
+
+    __tablename__ = "favorites"
+    __table_args__ = (
+        UniqueConstraint("telegram_id", "repository_id", name="uq_favorite"),
+        Index("ix_favorite_list", "telegram_id", "id"),
+    )
+    telegram_id: Mapped[int] = col(BigInteger)
+    repository_id: Mapped[int] = col(ForeignKey("repositories.id"))
+    report_date: Mapped[date] = col(ForeignKey("daily_reports.report_date"))
+    slot: Mapped[int]
+
+
 class History(Base):
     __tablename__ = "push_history"
     __table_args__ = (

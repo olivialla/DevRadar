@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from config import DAYS, MODEL
-from database.models import Cache, Delivery, History, Repo, Report, User, utc
+from database.models import Cache, Delivery, Favorite, History, Repo, Report, User, utc
 
 
 class Store:
@@ -106,6 +106,60 @@ class Store:
                 select(Report.report_json).where(Report.report_date == day)
             )
 
+    async def favorite(self, telegram_id: int, rid: int) -> bool:
+        async with self.session() as s:
+            return (
+                await s.scalar(
+                    select(Favorite.id).where(
+                        Favorite.telegram_id == telegram_id,
+                        Favorite.repository_id == rid,
+                    )
+                )
+                is not None
+            )
+
+    async def set_favorite(
+        self, telegram_id: int, rid: int, day: date, slot: int, saved: bool
+    ) -> None:
+        """按钮明确指定目标状态，重复点击同一按钮不会反转收藏。"""
+        async with self.session.begin() as s:
+            if saved:
+                await s.execute(
+                    insert(Favorite)
+                    .values(
+                        telegram_id=telegram_id,
+                        repository_id=rid,
+                        report_date=day,
+                        slot=slot,
+                    )
+                    .on_conflict_do_nothing()
+                )
+            else:
+                await s.execute(
+                    delete(Favorite).where(
+                        Favorite.telegram_id == telegram_id,
+                        Favorite.repository_id == rid,
+                    )
+                )
+
+    async def directory(
+        self, telegram_id: int, favorites: bool, offset: int, limit: int
+    ) -> list:
+        """列表只取日期和仓库名，打开项目时再读完整快照。"""
+        if favorites:
+            query = (
+                select(Favorite.report_date, Favorite.slot, Repo.full_name)
+                .join(Repo, Repo.id == Favorite.repository_id)
+                .where(Favorite.telegram_id == telegram_id)
+                .order_by(Favorite.id.desc())
+            )
+        else:
+            query = select(Report.report_date, literal(1), literal(None)).order_by(
+                Report.report_date.desc()
+            )
+        async with self.session() as s:
+            return list(await s.execute(query.offset(offset).limit(limit)))
+
     async def claim(self, uid: int, day: date, slot: int) -> bool:
         """在一条写语句里确认订阅、领取槽位，依靠唯一约束解决并发竞争。"""
         async with self.session.begin() as s:
@@ -124,7 +178,7 @@ class Store:
             return await s.scalar(stmt.returning(Delivery.id)) is not None
 
     async def finish(
-        self, uid: int, day: date, slot: int, rid: int | None, status: str
+        self, uid: int, day: date, slot: int, rid: int | list[int] | None, status: str
     ) -> None:
         async with self.session.begin() as s:
             # 只允许从 sending 进入终态，重复回执不会写第二条历史。
@@ -144,7 +198,10 @@ class Store:
             if status == "blocked":
                 (await s.get(User, uid)).subscribed = False
             if status == "sent" and rid:
-                s.add(History(user_id=uid, report_date=day, repository_id=rid))
+                ids = rid if isinstance(rid, list) else [rid]
+                s.add_all(
+                    History(user_id=uid, report_date=day, repository_id=i) for i in ids
+                )
 
     async def cleanup(self) -> None:
         async with self.session.begin() as s:

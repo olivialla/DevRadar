@@ -1,5 +1,7 @@
 # Wispbyte · SQLite 版
 
+已有实例升级前先备份 SQLite，在 .env 设置 DAILY_PROJECT_LIMIT=10 和 MAX_AI_CANDIDATES=15。启动时 Alembic 迁移到 0002 并新增收藏表。已生成的日报按原数量展示，下一份新日报使用新上限。发送 /help 可打开快捷菜单。
+
 ## 先检查运行环境
 
 在控制面板 General → Settings → Change technology 中查看 Python 选项。切换会重装实例，可能删除文件，先下载已有项目、数据库快照和需要保留的配置。启动页 Node.js 镜像列表只能切换 Node.js 版本。切换前无法确认目标 Python 小版本。

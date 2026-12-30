@@ -51,7 +51,7 @@ def test_integration(monkeypatch, database):
             assert len(await store.users(0)) == 2
             radar = Radar(DemoGitHub(None), DemoAI(None), store)
             a, b = await asyncio.gather(radar.generate(day), radar.generate(day))
-            assert a == b and len(a) == 5
+            assert a == b and len(a) == config.LIMIT
             rid = await store.repo(a[0])
             assert rid == a[0]["id"]
             assert await store.get(rid) == a[0]["analysis"]
@@ -67,13 +67,16 @@ def test_integration(monkeypatch, database):
             ctx.bot.send_message.side_effect = deliver
             for _ in range(2):
                 await Schedule(radar).tick(ctx)
-            assert ctx.bot.send_message.call_count == 7
+            assert ctx.bot.send_message.call_count == 2
             assert len(await store.users(0)) == 1
-            assert len(await store.recent(day + timedelta(days=1))) == 5
+            assert len(await store.recent(day + timedelta(days=1))) == len(a)
             assert not await store.recent(day + timedelta(days=8))
             async with store.session.begin() as s:
-                assert await s.scalar(select(func.count()).select_from(History)) == 5
-                assert await s.scalar(select(func.count()).select_from(Delivery)) == 7
+                history = await s.scalar(select(func.count()).select_from(History))
+                deliveries = await s.scalar(select(func.count()).select_from(Delivery))
+                assert history == len(a)
+                # 两位订阅用户各占一个投递槽。
+                assert deliveries == 2
                 assert not (await s.get(User, 1)).subscribed
                 await s.execute(
                     update(Cache).values(expires_at=utc() - timedelta(days=1))
@@ -237,6 +240,32 @@ def test_silent_repair(database, monkeypatch, tmp_path):
             ctx.bot.send_message.assert_not_awaited()
             assert len(await store.users(0)) == 1
             assert not await store.recent(day + timedelta(days=1))
+        finally:
+            await db.dispose()
+
+    asyncio.run(run())
+
+
+def test_favorites_and_history(database):
+    async def run():
+        db = engine()
+        try:
+            store = Store(db)
+            day = config.now().date()
+            radar = Radar(DemoGitHub(None), DemoAI(None), store)
+            rows = await radar.generate(day)
+            row = rows[-1]
+            for _ in range(2):
+                await store.set_favorite(1, row["id"], day, len(rows), True)
+            assert await store.directory(1, True, 0, 8) == [
+                (day, len(rows), row["full_name"])
+            ]
+            assert not await store.directory(2, True, 0, 8)
+            assert await store.directory(2, False, 0, 8) == [(day, 1, None)]
+            await store.set_favorite(2, row["id"], day, len(rows), False)
+            assert await store.favorite(1, row["id"])
+            await store.set_favorite(1, row["id"], day, len(rows), False)
+            assert not await store.favorite(1, row["id"])
         finally:
             await db.dispose()
 
