@@ -45,6 +45,7 @@ class Analyzer:
     def __init__(self, http: httpx.AsyncClient):
         self.http = http
         self.gate = asyncio.Semaphore(CONCURRENCY)
+        self.calls = self.ok = 0
 
     async def analyze(self, row: dict, *, retry: bool = True) -> dict | None:
         base = env("AI_BASE_URL", "").rstrip("/")
@@ -63,6 +64,7 @@ class Analyzer:
         async with self.gate:
             for attempt in range(2 if retry else 1):
                 try:
+                    self.calls += 1
                     res = await self.http.post(
                         url,
                         json=body,
@@ -86,9 +88,11 @@ class Analyzer:
                             and type(v) is int
                         },
                     )
-                    return validate(
+                    result = validate(
                         json.loads(payload["choices"][0]["message"]["content"])
                     )
+                    self.ok += 1
+                    return result
                 except (
                     httpx.HTTPError,
                     KeyError,

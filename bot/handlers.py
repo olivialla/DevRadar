@@ -3,16 +3,18 @@ import logging
 import time
 from datetime import date
 
+from telegram import InputMediaPhoto
 from telegram.error import BadRequest
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
-from bot.keyboards import ACTIONS, MENU, directory_page, project_page
-from bot.sender import digest, send
+from bot.keyboards import ACTIONS, MENU, directory_page, news_page, project_page
+from bot.sender import NEWS_COVER, PROJECT_COVER, digest, send
 from config import now
 from services.formatter import details
 from utils.helpers import repo_name
 
-HELP = "📡 DevRadar\n/start 开启订阅\n/stop 取消订阅\n/daily 阅读今日日报\n/history 历史日报\n/favorites 我的收藏\n/help 使用帮助\n/analyze owner/repo 分析公开仓库，也可直接发 GitHub 链接。"
+logger = logging.getLogger(__name__)
+HELP = "📡 DevRadar\n/start 开启订阅\n/stop 取消订阅\n/daily 阅读 GitHub 日报\n/news 阅读 AI 热点\n/history 历史日报\n/favorites 我的收藏\n/help 使用帮助\n/analyze owner/repo 分析公开仓库，也可直接发 GitHub 链接。"
 
 
 def install(app, radar) -> None:
@@ -33,8 +35,19 @@ def install(app, radar) -> None:
         limits[key] = t + seconds
         return True
 
-    async def edit(q, text, markup):
+    async def edit(q, text, markup, *, cover=None):
         try:
+            if q.message.photo and cover and cover.is_file():
+                await q.edit_message_media(
+                    media=InputMediaPhoto(cover, caption=text, parse_mode="HTML"),
+                    reply_markup=markup,
+                )
+                return
+            if q.message.photo:
+                await q.edit_message_caption(
+                    caption=text, parse_mode="HTML", reply_markup=markup
+                )
+                return
             await q.edit_message_text(
                 text,
                 parse_mode="HTML",
@@ -47,6 +60,9 @@ def install(app, radar) -> None:
 
     async def callback(q, uid):
         kind, *args = q.data.split(":")
+        if kind == "news_index":
+            await q.answer("点击左右按钮切换热点")
+            return None
         if kind == "index":
             await q.answer("点击左右按钮切换项目")
             return None
@@ -57,20 +73,31 @@ def install(app, radar) -> None:
         ):
             await q.answer("请稍后再试")
             return None
-        if kind in ("history", "favorites"):
+        if kind in ("to_news", "to_projects"):
+            await q.answer()
+            news = kind == "to_news"
+            directory = "news_favorites" if news else "favorites"
+            await edit(
+                q,
+                *await directory_page(db, uid, directory, 0),
+                cover=NEWS_COVER if news else PROJECT_COVER,
+            )
+            return None
+        if kind in ("history", "favorites", "news_favorites"):
             await q.answer()
             await edit(q, *await directory_page(db, uid, kind, int(args[0])))
             return None
         try:
             day, slot = (
                 (now().date(), 1)
-                if kind == "today"
+                if kind in ("today", "news_today")
                 else (date.fromisoformat(args[0]), int(args[1]))
             )
         except ValueError:
             await q.answer("日期无效")
             return None
-        rows = await db.report(day)
+        news = kind in ("news", "news_today", "news_save", "news_remove")
+        rows = await db.news(day) if news else await db.report(day)
         if not rows or not 1 <= slot <= len(rows):
             await q.answer("该日报暂不可用")
             return None
@@ -78,13 +105,22 @@ def install(app, radar) -> None:
         if kind == "detail":
             await q.answer()
             return row
-        if kind in ("save", "remove"):
-            await db.set_favorite(uid, row["id"], day, slot, kind == "save")
-            await q.answer("已收藏" if kind == "save" else "已取消收藏")
+        action = kind.removeprefix("news_")
+        if action in ("save", "remove"):
+            saved = action == "save"
+            if news:
+                await db.set_news_favorite(uid, row, day, slot, saved)
+            else:
+                await db.set_favorite(uid, row["id"], day, slot, saved)
+            await q.answer("已收藏" if saved else "已取消收藏")
         else:
             await q.answer()
-        saved = await db.favorite(uid, row["id"])
-        await edit(q, *project_page(day, rows, slot, saved))
+        if news:
+            saved = await db.news_favorite(uid, row["url"])
+            await edit(q, *news_page(day, rows, slot, saved))
+        else:
+            saved = await db.favorite(uid, row["id"])
+            await edit(q, *project_page(day, rows, slot, saved))
         return None
 
     async def handle(update, ctx):
@@ -106,25 +142,29 @@ def install(app, radar) -> None:
             on = cmd == "/start"
             await db.subscribe(uid, chat, on)
             await msg.reply_text(
-                "已订阅每日精选\n" + HELP if on else "已取消订阅", reply_markup=MENU
+                "已订阅每日 GitHub 项目和 AI 热点\n" + HELP if on else "已取消订阅",
+                reply_markup=MENU,
             )
             return
         elif cmd == "/help":
             await msg.reply_text(HELP, reply_markup=MENU)
             return
-        elif cmd in ("/history", "/favorites", "/daily"):
-            if not allowed(uid, cmd, 30 if cmd == "/daily" else 2):
+        elif cmd in ("/history", "/favorites", "/daily", "/news"):
+            if not allowed(uid, cmd, 30 if cmd in ("/daily", "/news") else 2):
                 await msg.reply_text("操作频繁，请稍后重试。")
                 return
-            if cmd == "/daily":
+            if cmd in ("/daily", "/news"):
                 day = now().date()
-                rows = await db.report(day)
+                rows = await db.news(day) if cmd == "/news" else await db.report(day)
                 if rows:
                     await digest(ctx.bot, chat, day, rows, db)
                 else:
-                    await msg.reply_text("今日日报还未生成。")
+                    label = "AI 热点" if cmd == "/news" else "GitHub 日报"
+                    await msg.reply_text(f"今日{label}还未生成。", reply_markup=MENU)
             else:
-                title, markup = await directory_page(db, uid, cmd[1:], 0)
+                title, markup = await directory_page(
+                    db, uid, cmd[1:], 0, auto_select=True
+                )
                 await msg.reply_text(title, reply_markup=markup)
             return
         else:
@@ -153,13 +193,22 @@ def install(app, radar) -> None:
                 break
 
     async def error(update, ctx):
-        logging.error("Bot 处理异常 %s", type(ctx.error).__name__)
+        logger.error("Bot 处理异常 %s", type(ctx.error).__name__)
         if update and update.effective_message:
             await update.effective_message.reply_text("服务暂时不可用。")
 
     app.add_handler(
         CommandHandler(
-            ["start", "stop", "help", "daily", "analyze", "favorites", "history"],
+            [
+                "start",
+                "stop",
+                "help",
+                "daily",
+                "news",
+                "analyze",
+                "favorites",
+                "history",
+            ],
             handle,
         )
     )
@@ -167,7 +216,11 @@ def install(app, radar) -> None:
     app.add_handler(
         CallbackQueryHandler(
             handle,
-            pattern=r"^(?:(?:history|favorites):[0-9]{1,7}|today|index|(?:detail|page|save|remove):\d{4}-\d{2}-\d{2}:\d{1,2})$",
+            pattern=(
+                r"^(?:(?:history|favorites|news_favorites):[0-9]{1,7}|to_news|to_projects|"
+                r"today|news_today|index|news_index|(?:news|detail|page|(?:news_)?(?:save|remove)):"
+                r"\d{4}-\d{2}-\d{2}:\d{1,2})$"
+            ),
         )
     )
     app.add_error_handler(error)

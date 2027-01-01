@@ -64,10 +64,10 @@ def test_integration(monkeypatch, database):
                     raise Forbidden("blocked")
 
             ctx = SimpleNamespace(bot=AsyncMock())
-            ctx.bot.send_message.side_effect = deliver
+            ctx.bot.send_photo.side_effect = deliver
             for _ in range(2):
                 await Schedule(radar).tick(ctx)
-            assert ctx.bot.send_message.call_count == 2
+            assert ctx.bot.send_photo.call_count == 2
             assert len(await store.users(0)) == 1
             assert len(await store.recent(day + timedelta(days=1))) == len(a)
             assert not await store.recent(day + timedelta(days=8))
@@ -238,6 +238,7 @@ def test_silent_repair(database, monkeypatch, tmp_path):
             assert "_repair" not in fixed[0]
             assert ai.analyze.await_count == 2 * len(rows)
             ctx.bot.send_message.assert_not_awaited()
+            ctx.bot.send_photo.assert_not_awaited()
             assert len(await store.users(0)) == 1
             assert not await store.recent(day + timedelta(days=1))
         finally:
@@ -266,6 +267,118 @@ def test_favorites_and_history(database):
             assert await store.favorite(1, row["id"])
             await store.set_favorite(1, row["id"], day, len(rows), False)
             assert not await store.favorite(1, row["id"])
+        finally:
+            await db.dispose()
+
+    asyncio.run(run())
+
+
+def test_two_digests_after_restart(monkeypatch, database):
+    import httpx
+
+    from services.news import NewsRadar
+
+    monkeypatch.setattr(config, "PUSH", config.FETCH.replace(hour=0, minute=0))
+    monkeypatch.setattr(config, "FETCH", config.PUSH)
+    monkeypatch.setenv("AI_API_KEY", "")
+    for key in ("X_BEARER_TOKEN", "FB_PAGE_TOKEN", "REDDIT_ACCESS_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+
+    def respond(request):
+        if request.url.host != "hn.algolia.com":
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "hits": [
+                    {
+                        "title": title,
+                        "created_at": config.now().isoformat(),
+                        "points": points,
+                        "num_comments": 4,
+                        "objectID": str(points),
+                        "url": "https://example.org/" + str(points),
+                    }
+                    for title, points in [
+                        ("OpenAI release", 40),
+                        ("Sports", 300),
+                        ("Claude update", 80),
+                    ]
+                ]
+            },
+        )
+
+    async def run():
+        db = engine()
+        try:
+            store = Store(db)
+            await store.subscribe(1, 1, True)
+            ctx = SimpleNamespace(bot=AsyncMock())
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                github = Radar(DemoGitHub(None), DemoAI(None), store)
+                news = NewsRadar(None, SimpleNamespace(http=http), store)
+                for _ in range(2):
+                    await Schedule(github).tick(ctx)
+                    await Schedule(news, news=True).tick(ctx)
+            ctx.bot.send_message.assert_not_awaited()
+            assert ctx.bot.send_photo.await_count == 2
+            assert (
+                ctx.bot.send_photo.await_args_list[0].kwargs["photo"].name
+                == "github-cover.jpg"
+            )
+            card = ctx.bot.send_photo.await_args.kwargs
+            assert "Claude update" in card["caption"]
+            assert "OpenAI release" not in card["caption"]
+            assert (
+                card["reply_markup"].inline_keyboard[-1][2].callback_data
+                == f"news:{config.now().date()}:2"
+            )
+            assert len(await store.news(config.now().date())) == 2
+        finally:
+            await db.dispose()
+
+    asyncio.run(run())
+
+
+def test_news_favorites_survive_restart_and_keep_original_slot(database):
+    from bot.keyboards import directory_page
+
+    day = config.now().date()
+    rows = [{"title": f"文章 {i}", "url": f"https://example.org/{i}"} for i in range(8)]
+
+    async def run():
+        db = engine()
+        try:
+            store = Store(db)
+            await store.save_news(day, rows)
+            for slot, row in enumerate(rows, 1):
+                await store.set_news_favorite(10, row, day, slot, True)
+            tomorrow = day + timedelta(days=1)
+            await store.save_news(tomorrow, [rows[-1]])
+            await store.set_news_favorite(10, rows[-1], tomorrow, 1, True)
+            await store.set_news_favorite(11, rows[-1], day, 8, True)
+        finally:
+            await db.dispose()
+        db = engine()
+        try:
+            store = Store(db)
+            title, menu = await directory_page(
+                store, 10, "favorites", 0, auto_select=True
+            )
+            assert "AI 热点" in title
+            assert menu.inline_keyboard[0][0].callback_data == f"news:{day}:8"
+            assert menu.inline_keyboard[7][0].callback_data == "news_favorites:1"
+            _, second = await directory_page(store, 10, "news_favorites", 1)
+            assert second.inline_keyboard[0][0].callback_data == f"news:{day}:1"
+            assert len(await store.news_favorites(10, 0, 10)) == 8
+            assert await store.news_favorite(10, rows[-1]["url"])
+            for _ in range(2):
+                await store.set_news_favorite(10, rows[-1], tomorrow, 1, False)
+            assert not await store.news_favorite(10, rows[-1]["url"])
+            assert await store.news_favorite(11, rows[-1]["url"])
+            assert await store.news(day) == rows
         finally:
             await db.dispose()
 

@@ -97,3 +97,25 @@ class Delivery(Base):
     slot: Mapped[int]
     status: Mapped[str] = col(String(32))
     updated_at: Mapped[datetime] = col(default=utc, onupdate=utc)
+
+
+class News(Base):
+    __tablename__ = "ai_news"
+    id = None
+    report_date: Mapped[date] = col(primary_key=True)
+    items: Mapped[list] = col(JSON)
+
+
+class NewsFavorite(Base):
+    """同一用户对同一原帖只收藏一次，位置指向收藏时的日报。"""
+
+    __tablename__ = "news_favorites"
+    __table_args__ = (
+        UniqueConstraint("telegram_id", "url", name="uq_news_favorite"),
+        Index("ix_news_favorite_list", "telegram_id", "id"),
+    )
+    telegram_id: Mapped[int] = col(BigInteger)
+    url: Mapped[str] = col(Text)
+    title: Mapped[str] = col(Text)
+    report_date: Mapped[date] = col(ForeignKey("ai_news.report_date"))
+    slot: Mapped[int]

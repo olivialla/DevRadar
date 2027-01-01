@@ -12,9 +12,11 @@ from config import LIMIT, env, now
 from database.backup import backup
 from database.connection import connect, database_path, engine, initialize
 from database.repository import Store
+from scheduler.crawler import install_crawler
 from scheduler.tasks import Schedule
 from scrapers.github import GitHub
 from services.daily_report import Radar
+from services.news import NewsRadar, news_text
 from services.formatter import card, overview
 from utils.logger import setup
 
@@ -35,9 +37,13 @@ async def preview(mock: bool) -> None:
             radar = Radar(DemoGitHub(http), DemoAI(http))
         else:
             radar = Radar(GitHub(http), Analyzer(http))
+        if not mock:
+            news = await NewsRadar(radar.github, radar.ai).generate(day)
+            if news:
+                print(news_text(day, news))
         rows = await radar.generate(day)
         if not rows:
-            raise SystemExit("未获取可用项目，请检查网络、限流或页面结构")
+            raise SystemExit("暂无可用 GitHub 项目")
         print(overview(day, rows))
         for i, row in enumerate(rows, 1):
             print(card(row, i))
@@ -54,7 +60,7 @@ def run() -> None:
     async def startup(app):
         await asyncio.to_thread(initialize)
         await connect(db)
-        logging.getLogger(__name__).info("分页日报已就绪，每日上限 %d，收藏与历史已启用", LIMIT)
+        logging.getLogger(__name__).info("GitHub 日报与 AI 热点已就绪，项目上限 %d", LIMIT)
 
     async def shutdown(app):
         await http.aclose()
@@ -69,6 +75,17 @@ def run() -> None:
         .build()
     )
     install(app, radar)
+    from services.heartbeat import install_monitor
+
+    install_monitor(app, radar)
+    install_crawler(app, http)
+    news = NewsRadar(radar.github, radar.ai, radar.store)
+    app.job_queue.run_repeating(
+        Schedule(news, news=True).tick,
+        interval=60,
+        first=2,
+        job_kwargs={"max_instances": 1, "coalesce": True},
+    )
     app.job_queue.run_repeating(
         Schedule(radar).tick,
         interval=60,

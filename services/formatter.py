@@ -38,6 +38,37 @@ def excerpt(value, limit: int = 125) -> str:
     return escape(text)
 
 
+def project_caption(day, row: dict) -> str:
+    """为 Telegram 图片说明保留短摘要，长分析由详情按钮展示。"""
+    analysis = row.get("analysis") or {}
+    language = row.get("programming_language") or ""
+    tag = {"C++": "CPP", "C#": "CSharp", "F#": "FSharp"}.get(language, language)
+    tag = re.sub(r"\W+", "", tag)[:24] or "开源项目"
+    lines = [
+        f"#{tag}   ·   {day:%m 月 %d 日}",
+        f'<b><a href="{escape(row["url"], quote=True)}">{escape(row["full_name"])}</a></b>',
+    ]
+    summary = analysis.get("summary") or row.get("description")
+    if summary:
+        lines.append(f"<blockquote>{excerpt(summary, 165)}</blockquote>")
+    stack = analysis.get("tech_stack")
+    if stack and show(stack) != language:
+        lines.append(excerpt(stack, 60))
+    stats = [f"⭐ {compact(row.get('total_stars'))} Stars"]
+    for label, key in (("今日", "stars_today"), ("本周", "stars_week")):
+        if row.get(key) is not None:
+            stats.append(f"{label} {growth(row[key])}")
+    lines.append("  ·  ".join(stats))
+    assessment = []
+    if analysis and row.get("score") is not None:
+        assessment.append(f"综合评分 {row['score']:.1f}/10")
+    if difficulty := analysis.get("difficulty"):
+        assessment.append("上手难度 " + "★" * difficulty + "☆" * (5 - difficulty))
+    if assessment:
+        lines[-1] += "\n" + "  ·  ".join(assessment)
+    return "\n\n".join(lines)
+
+
 def card(r: dict, index: int) -> str:
     a = r.get("analysis") or {}
     diff = a.get("difficulty")

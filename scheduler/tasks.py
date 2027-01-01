@@ -11,7 +11,8 @@ logger = logging.getLogger(__name__)
 
 
 class Schedule:
-    def __init__(self, radar):
+    def __init__(self, radar, *, news=False):
+        self.news = news
         self.radar = radar
         self.lock = asyncio.Lock()
         self.done = self.cleaned = self.retry = self.prepared = None
@@ -25,7 +26,7 @@ class Schedule:
             now = config.now()
             day = now.date()
             db = self.radar.store
-            if self.cleaned != day:
+            if not self.news and self.cleaned != day:
                 await db.cleanup()
                 self.cleaned = day
                 try:
@@ -45,7 +46,7 @@ class Schedule:
             rows = await self.radar.generate(day)
             if not rows:
                 self.retry = now + timedelta(minutes=30)
-                logger.warning("暂无可推送项目，30分钟后重试")
+                logger.warning("暂无可推送动态，30分钟后重试")
                 return
             self.prepared = day
             if (ROOT / f"no-push-{day}.flag").is_file():
@@ -54,7 +55,7 @@ class Schedule:
                 logger.info(
                     "静默模式 %s 读回日报 AI %d/%d，跳过自动推送",
                     day,
-                    sum(bool(r.get("analysis")) for r in await db.report(day)),
+                    sum(bool(r.get("analysis")) for r in rows),
                     len(rows),
                 )
                 return

@@ -23,3 +23,9 @@ wheels/
 .vscode/
 .DS_Store
 Thumbs.db
+
+monitor.secret
+monitor-owner
+monitor-config.json
+monitor-state.json*
+monitor.url

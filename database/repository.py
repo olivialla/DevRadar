@@ -5,7 +5,17 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from config import DAYS, MODEL
-from database.models import Cache, Delivery, Favorite, History, Repo, Report, User, utc
+from database.models import (
+    Cache,
+    Delivery,
+    Favorite,
+    History,
+    NewsFavorite,
+    Repo,
+    Report,
+    User,
+    utc,
+)
 
 
 class Store:
@@ -142,6 +152,48 @@ class Store:
                     )
                 )
 
+    async def news_favorite(self, telegram_id: int, url: str) -> bool:
+        async with self.session() as s:
+            query = select(NewsFavorite.id).where(
+                NewsFavorite.telegram_id == telegram_id, NewsFavorite.url == url
+            )
+            return await s.scalar(query) is not None
+
+    async def set_news_favorite(
+        self, telegram_id: int, row: dict, day: date, slot: int, saved: bool
+    ) -> None:
+        async with self.session.begin() as s:
+            if saved:
+                await s.execute(
+                    insert(NewsFavorite)
+                    .values(
+                        telegram_id=telegram_id,
+                        url=row["url"],
+                        title=row["title"],
+                        report_date=day,
+                        slot=slot,
+                    )
+                    .on_conflict_do_nothing(index_elements=["telegram_id", "url"])
+                )
+            else:
+                await s.execute(
+                    delete(NewsFavorite).where(
+                        NewsFavorite.telegram_id == telegram_id,
+                        NewsFavorite.url == row["url"],
+                    )
+                )
+
+    async def news_favorites(self, telegram_id: int, offset: int, limit: int) -> list:
+        query = (
+            select(NewsFavorite.report_date, NewsFavorite.slot, NewsFavorite.title)
+            .where(NewsFavorite.telegram_id == telegram_id)
+            .order_by(NewsFavorite.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        async with self.session() as s:
+            return list(await s.execute(query))
+
     async def directory(
         self, telegram_id: int, favorites: bool, offset: int, limit: int
     ) -> list:
@@ -206,3 +258,22 @@ class Store:
     async def cleanup(self) -> None:
         async with self.session.begin() as s:
             await s.execute(delete(Cache).where(Cache.expires_at <= utc()))
+
+    async def news(self, day: date) -> list:
+        from database.models import News
+
+        async with self.session() as session:
+            return (
+                await session.scalar(select(News.items).where(News.report_date == day))
+                or []
+            )
+
+    async def save_news(self, day: date, rows: list) -> None:
+        from database.models import News
+
+        async with self.session.begin() as session:
+            await session.execute(
+                insert(News)
+                .values(report_date=day, items=rows)
+                .on_conflict_do_nothing()
+            )

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from telegram.error import (
     BadRequest,
@@ -9,12 +10,31 @@ from telegram.error import (
     TelegramError,
 )
 
-from bot.keyboards import project_page
+from bot.keyboards import news_page, project_page
+
+logger = logging.getLogger(__name__)
+NEWS_COVER = Path(__file__).with_name("ai-cover.jpg")
+PROJECT_COVER = Path(__file__).with_name("github-cover.jpg")
 
 
-async def send(bot, chat: int, text: str, markup=None) -> str:
+async def send(
+    bot, chat: int, text: str, markup=None, *, cover: Path | None = None
+) -> str:
     for i in range(3):
         try:
+            if cover and cover.is_file():
+                try:
+                    await bot.send_photo(
+                        chat_id=chat,
+                        photo=cover,
+                        caption=text,
+                        parse_mode="HTML",
+                        reply_markup=markup,
+                    )
+                    return "sent"
+                except BadRequest:
+                    logger.warning("封面发送失败，改用文字卡片")
+                    cover = None
             await bot.send_message(
                 chat_id=chat,
                 text=text,
@@ -42,15 +62,25 @@ async def send(bot, chat: int, text: str, markup=None) -> str:
 
 
 async def digest(bot, chat: int, day, rows: list, store=None, uid=None) -> None:
-    """整份日报共用槽 0，兼容旧版已投递的总览。"""
+    """项目日报使用槽 0，AI 热点使用独立槽 -1。"""
     if not rows:
         return
-    saved = await store.favorite(chat, rows[0]["id"]) if store else False
-    text, markup = project_page(day, rows, 1, saved)
-    if uid is not None and not await store.claim(uid, day, 0):
+    news = rows[0].get("kind") == "news"
+    slot = -1 if news else 0
+    if news:
+        saved = await store.news_favorite(chat, rows[0]["url"]) if store else False
+        text, markup = news_page(day, rows, 1, saved)
+    else:
+        saved = await store.favorite(chat, rows[0]["id"]) if store else False
+        text, markup = project_page(day, rows, 1, saved)
+    if uid is not None and not await store.claim(uid, day, slot):
         return
-    state = await send(bot, chat, text, markup)
+    state = await send(
+        bot, chat, text, markup, cover=NEWS_COVER if news else PROJECT_COVER
+    )
     if uid is not None:
-        await store.finish(uid, day, 0, [row["id"] for row in rows], state)
+        await store.finish(
+            uid, day, slot, [row["id"] for row in rows if "id" in row], state
+        )
     if state != "sent":
-        logging.warning("投递失败 %s", state)
+        logger.warning("投递失败 %s", state)
